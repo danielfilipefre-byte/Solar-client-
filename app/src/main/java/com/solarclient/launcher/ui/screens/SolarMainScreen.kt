@@ -1,6 +1,5 @@
 package com.solarclient.launcher.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,13 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
@@ -41,14 +47,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,15 +74,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.solarclient.launcher.BuildConfig
 import com.solarclient.launcher.core.account.OfflineModePolicy
 import com.solarclient.launcher.core.hardware.DeviceSpecs
+import com.solarclient.launcher.core.instance.InstanceReadyStatus
+import com.solarclient.launcher.core.instance.ModLoaderType
+import com.solarclient.launcher.core.instance.SolarInstance
 import com.solarclient.launcher.core.profile.MemoryBudgetResult
 import com.solarclient.launcher.core.profile.SolarPerformanceProfile
 import com.solarclient.launcher.core.version.MinecraftCompatibilityCatalog
-import com.solarclient.launcher.core.version.MinecraftVersionPreset
 import com.solarclient.launcher.ui.SolarStateFactory
 import com.solarclient.launcher.ui.SolarTab
 import com.solarclient.launcher.ui.SolarUiState
@@ -94,21 +108,34 @@ import com.solarclient.launcher.ui.theme.SolarTextSecondary
 @Composable
 fun SolarMainScreen(
     state: SolarUiState,
+    installedModsForSelected: List<String>,
+    optionsTxtPreview: String,
     onSelectTab: (SolarTab) -> Unit,
     onSelectProfile: (SolarPerformanceProfile) -> Unit,
-    onSelectVersion: (MinecraftVersionPreset) -> Unit,
     onToggleAmoled: (Boolean) -> Unit,
     onToggle120Hz: (Boolean) -> Unit,
-    onRefreshHardware: () -> Unit
+    onRefreshHardware: () -> Unit,
+    onSaveCustomClientId: (String) -> Unit,
+    onStartMicrosoftDeviceSignIn: () -> Unit,
+    onCancelMicrosoftSignIn: () -> Unit,
+    onSignOutAccount: () -> Unit,
+    onActivateLegitimateOfflineMode: () -> Unit,
+    onFetchMojangCatalog: () -> Unit,
+    onToggleSnapshotsInCatalog: (Boolean) -> Unit,
+    onCreateInstance: (name: String, mcVersion: String, loader: ModLoaderType, boostPack: Boolean) -> Unit,
+    onSelectInstance: (String) -> Unit,
+    onDeleteInstance: (String) -> Unit,
+    onDownloadAndVerifyInstance: (SolarInstance) -> Unit
 ) {
-    var showStageNoticeDialog by remember { mutableStateOf(false) }
+    var showStage4EngineNotice by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             SolarTopHeader(
                 specs = state.deviceSpecs,
-                selectedProfile = state.selectedProfile
+                selectedProfile = state.selectedProfile,
+                accountName = state.validatedAccount?.minecraftUsername
             )
         },
         bottomBar = {
@@ -126,10 +153,24 @@ fun SolarMainScreen(
             when (state.currentTab) {
                 SolarTab.HOME -> HomeTabContent(
                     state = state,
+                    installedModsForSelected = installedModsForSelected,
                     onSelectProfile = onSelectProfile,
-                    onSelectVersion = onSelectVersion,
-                    onClickLaunchPreview = { showStageNoticeDialog = true },
-                    onGoToAccounts = { onSelectTab(SolarTab.ACCOUNTS) }
+                    onGoToInstances = { onSelectTab(SolarTab.INSTANCES) },
+                    onGoToAccounts = { onSelectTab(SolarTab.ACCOUNTS) },
+                    onInstallSelected = { instance -> onDownloadAndVerifyInstance(instance) },
+                    onLaunchReadyInstancePreview = { showStage4EngineNotice = true }
+                )
+
+                SolarTab.INSTANCES -> InstancesTabContent(
+                    state = state,
+                    installedModsForSelected = installedModsForSelected,
+                    optionsTxtPreview = optionsTxtPreview,
+                    onFetchMojangCatalog = onFetchMojangCatalog,
+                    onToggleSnapshots = onToggleSnapshotsInCatalog,
+                    onCreateInstance = onCreateInstance,
+                    onSelectInstance = onSelectInstance,
+                    onDeleteInstance = onDeleteInstance,
+                    onDownloadAndVerifyInstance = onDownloadAndVerifyInstance
                 )
 
                 SolarTab.PROFILES -> ProfilesTabContent(
@@ -140,8 +181,12 @@ fun SolarMainScreen(
                 )
 
                 SolarTab.ACCOUNTS -> AccountsAndOfflineTabContent(
-                    hasValidatedMicrosoftLicense = state.hasValidatedMicrosoftLicense,
-                    onClickMicrosoftLoginPreview = { showStageNoticeDialog = true }
+                    state = state,
+                    onSaveCustomClientId = onSaveCustomClientId,
+                    onStartMicrosoftDeviceSignIn = onStartMicrosoftDeviceSignIn,
+                    onCancelMicrosoftSignIn = onCancelMicrosoftSignIn,
+                    onSignOutAccount = onSignOutAccount,
+                    onActivateLegitimateOfflineMode = onActivateLegitimateOfflineMode
                 )
 
                 SolarTab.HARDWARE -> HardwareTabContent(
@@ -153,31 +198,28 @@ fun SolarMainScreen(
         }
     }
 
-    if (showStageNoticeDialog) {
+    if (showStage4EngineNotice) {
         AlertDialog(
-            onDismissRequest = { showStageNoticeDialog = false },
+            onDismissRequest = { showStage4EngineNotice = false },
             containerColor = SolarSurface,
             titleContentColor = SolarGold,
             textContentColor = SolarTextPrimary,
             title = {
-                Text(
-                    text = "Etapa 2 — Fundação Solar UI Concluída",
-                    style = MaterialTheme.typography.titleLarge
-                )
+                Text("Instância Pronta e Verificada!", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Text(
-                    text = "Transparência total: nesta Etapa 2 construímos o aplicativo base Android 120 Hz, " +
-                        "o Detector Real de Hardware, os 3 Perfis com cálculo automático de memória segura e o " +
-                        "desenho transparente do Login Microsoft + Modo Offline Legítimo.\n\n" +
-                        "O download real de versões/mods (Mojang + Fabric + Modrinth) e a autenticação Microsoft " +
-                        "entram na Etapa 3, e o motor nativo OpenJDK/OpenGL entra na Etapa 4.",
+                    text = "Todos os arquivos oficiais do Minecraft, bibliotecas Java, Fabric Loader, " +
+                        "mods do Solar Boost Pack (SHA-512) e o options.txt otimizado já estão gravados " +
+                        "e isolados no armazenamento do aparelho!\n\n" +
+                        "Na próxima etapa (Etapa 4), conectaremos o motor nativo JNI + OpenJDK ARM64 + " +
+                        "LWJGL3 + MobileGlues para abrir a janela 3D do jogo com controles touch.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showStageNoticeDialog = false }) {
-                    Text("Entendi", color = SolarAmber, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { showStage4EngineNotice = false }) {
+                    Text("Perfeito", color = SolarAmber, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -187,7 +229,8 @@ fun SolarMainScreen(
 @Composable
 private fun SolarTopHeader(
     specs: DeviceSpecs,
-    selectedProfile: SolarPerformanceProfile
+    selectedProfile: SolarPerformanceProfile,
+    accountName: String?
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -199,14 +242,14 @@ private fun SolarTopHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
@@ -219,10 +262,10 @@ private fun SolarTopHeader(
                             imageVector = Icons.Default.WbSunny,
                             contentDescription = "Logo Solar Client",
                             tint = Color(0xFF140B00),
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
                             text = "SOLAR CLIENT",
@@ -230,7 +273,7 @@ private fun SolarTopHeader(
                             color = SolarTextPrimary
                         )
                         Text(
-                            text = "${specs.model} • ${specs.totalRamGbApprox} GB RAM • ${specs.maxRefreshRateHz} Hz",
+                            text = "${accountName ?: "Sem conta ativa"} • ${specs.totalRamGbApprox} GB • ${specs.maxRefreshRateHz} Hz",
                             style = MaterialTheme.typography.labelSmall,
                             color = SolarGold
                         )
@@ -260,6 +303,7 @@ private fun SolarBottomNavigation(
     ) {
         val items = listOf(
             SolarTab.HOME to Icons.Default.Home,
+            SolarTab.INSTANCES to Icons.Default.FolderSpecial,
             SolarTab.PROFILES to Icons.Default.Speed,
             SolarTab.ACCOUNTS to Icons.Default.AccountCircle,
             SolarTab.HARDWARE to Icons.Default.Memory
@@ -286,37 +330,169 @@ private fun SolarBottomNavigation(
 @Composable
 private fun HomeTabContent(
     state: SolarUiState,
+    installedModsForSelected: List<String>,
     onSelectProfile: (SolarPerformanceProfile) -> Unit,
-    onSelectVersion: (MinecraftVersionPreset) -> Unit,
-    onClickLaunchPreview: () -> Unit,
-    onGoToAccounts: () -> Unit
+    onGoToInstances: () -> Unit,
+    onGoToAccounts: () -> Unit,
+    onInstallSelected: (SolarInstance) -> Unit,
+    onLaunchReadyInstancePreview: () -> Unit
 ) {
+    val activeInstance = state.selectedInstance
+    val (requiredJava, recommendedRenderer) = MinecraftCompatibilityCatalog.resolveRuntimeForAnyVersion(
+        activeInstance?.minecraftVersion ?: MinecraftCompatibilityCatalog.PRIMARY_PRIORITY_VERSION
+    )
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            HeroLaunchCard(
-                state = state,
-                onClickLaunchPreview = onClickLaunchPreview,
-                onGoToAccounts = onGoToAccounts
-            )
-        }
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.55f)),
+                colors = CardDefaults.cardColors(containerColor = SolarSurface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF281704), SolarSurface, SolarSurfaceLow)
+                            )
+                        )
+                        .padding(20.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SolarPillBadge(
+                                text = activeInstance?.loaderType?.displayLabel ?: "Fabric Loader",
+                                backgroundColor = SolarAmber.copy(alpha = 0.18f),
+                                contentColor = SolarGold
+                            )
+                            SolarPillBadge(
+                                text = activeInstance?.status?.labelPt ?: "Pronto para instalar",
+                                backgroundColor = if (activeInstance?.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE) {
+                                    SolarSuccess.copy(alpha = 0.2f)
+                                } else {
+                                    SolarSurfaceHigh
+                                },
+                                contentColor = if (activeInstance?.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE) {
+                                    SolarSuccess
+                                } else {
+                                    SolarGold
+                                }
+                            )
+                        }
 
-        item {
-            SectionHeader(
-                title = "Versão do Minecraft (Suporte Multi-Versão)",
-                subtitle = "Prioridade máxima calibrada na 1.21.11 + compatibilidade de 1.8.9 até 26.x"
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(MinecraftCompatibilityCatalog.featuredVersions) { preset ->
-                    VersionChipCard(
-                        preset = preset,
-                        isSelected = preset.versionId == state.selectedVersion.versionId,
-                        onClick = { onSelectVersion(preset) }
-                    )
+                        Text(
+                            text = activeInstance?.displayName ?: "Solar 1.21.11 (Otimizado)",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = SolarTextPrimary
+                        )
+
+                        Text(
+                            text = "MC ${activeInstance?.minecraftVersion ?: "1.21.11"} • Perfil ${state.selectedProfile.titlePt} • " +
+                                "Escala ${state.selectedProfile.resolutionScalePercent}% • Heap ${state.memoryBudget.recommendedHeapMb} MB",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SolarTextSecondary
+                        )
+
+                        if (state.activeDownloadProgress != null) {
+                            val prog = state.activeDownloadProgress
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "${prog.stageTitlePt} — ${prog.detailPt}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarGold
+                                )
+                                LinearProgressIndicator(
+                                    progress = { prog.fraction },
+                                    color = SolarAmber,
+                                    trackColor = SolarSurfaceHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+
+                        state.downloaderStatusMessagePt?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarGold
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val isInstalling = state.activeDownloadProgress != null
+                            val isReady = activeInstance?.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE
+
+                            Button(
+                                onClick = {
+                                    if (activeInstance != null) {
+                                        if (isReady) {
+                                            onLaunchReadyInstancePreview()
+                                        } else {
+                                            onInstallSelected(activeInstance)
+                                        }
+                                    }
+                                },
+                                enabled = !isInstalling && activeInstance != null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SolarAmber,
+                                    contentColor = Color(0xFF170E00)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isReady) Icons.Default.PlayArrow else Icons.Default.CloudDownload,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isInstalling -> "BAIXANDO E VERIFICANDO..."
+                                        isReady -> "INSTÂNCIA PRONTA (MOTOR ETAPA 4)"
+                                        else -> "BAIXAR JOGO + BOOST PACK"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onGoToInstances,
+                                border = BorderStroke(1.dp, SolarBorder),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                Text(text = "Instâncias", color = SolarGold)
+                            }
+                        }
+
+                        if (!state.hasValidatedMicrosoftLicense) {
+                            TextButton(onClick = onGoToAccounts) {
+                                Text(
+                                    text = "Dica: entre com sua conta Microsoft na aba Contas para validar licença e liberar o Modo Offline Legítimo ->",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarAmber
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -328,7 +504,7 @@ private fun HomeTabContent(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
@@ -338,34 +514,33 @@ private fun HomeTabContent(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Configuração Automática para ${state.selectedVersion.versionId}",
+                            text = "Diagnóstico da Instância Selecionada",
                             style = MaterialTheme.typography.titleMedium,
                             color = SolarTextPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "• Runtime Java: ${state.selectedVersion.requiredJava.displayLabel}",
+                        text = "• Runtime selecionado: ${requiredJava.displayLabel}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SolarTextSecondary
                     )
                     Text(
-                        text = "• Renderizador Mobile: ${state.selectedVersion.recommendedRenderer.displayLabel}",
+                        text = "• Renderizador mobile: ${recommendedRenderer.displayLabel}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SolarTextSecondary
                     )
                     Text(
-                        text = "• Memória Java Segura (-Xmx): ${state.memoryBudget.recommendedHeapMb} MB " +
-                            "(calculada para ${state.deviceSpecs.totalRamGbApprox} GB RAM)",
+                        text = "• Mods instalados na pasta isolada (.minecraft/mods): ${installedModsForSelected.size}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SolarGold
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = state.selectedVersion.notesPt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SolarTextMuted
-                    )
+                    if (installedModsForSelected.isNotEmpty()) {
+                        Text(
+                            text = installedModsForSelected.joinToString(", "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarSuccess
+                        )
+                    }
                 }
             }
         }
@@ -373,7 +548,7 @@ private fun HomeTabContent(
         item {
             SectionHeader(
                 title = "Troca Rápida de Perfil Solar",
-                subtitle = "Toque para recalibrar escala de resolução, chunks e memória segura na hora"
+                subtitle = "Atualiza automaticamente a memória segura (-Xmx) e reescreve o options.txt da instância"
             )
         }
 
@@ -388,159 +563,336 @@ private fun HomeTabContent(
 }
 
 @Composable
-private fun HeroLaunchCard(
+private fun InstancesTabContent(
     state: SolarUiState,
-    onClickLaunchPreview: () -> Unit,
-    onGoToAccounts: () -> Unit
+    installedModsForSelected: List<String>,
+    optionsTxtPreview: String,
+    onFetchMojangCatalog: () -> Unit,
+    onToggleSnapshots: (Boolean) -> Unit,
+    onCreateInstance: (name: String, mcVersion: String, loader: ModLoaderType, boostPack: Boolean) -> Unit,
+    onSelectInstance: (String) -> Unit,
+    onDeleteInstance: (String) -> Unit,
+    onDownloadAndVerifyInstance: (SolarInstance) -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.55f)),
-        colors = CardDefaults.cardColors(containerColor = SolarSurface),
-        modifier = Modifier.fillMaxWidth()
+    var newInstanceName by remember { mutableStateOf("") }
+    var selectedVersionToCreate by remember {
+        mutableStateOf(MinecraftCompatibilityCatalog.PRIMARY_PRIORITY_VERSION)
+    }
+    var selectedLoader by remember { mutableStateOf(ModLoaderType.FABRIC) }
+    var includeBoostPack by remember { mutableStateOf(true) }
+
+    val visibleVersions = remember(state.mojangCatalog, state.showSnapshotsInCatalog) {
+        if (state.mojangCatalog.isEmpty()) {
+            MinecraftCompatibilityCatalog.featuredVersions.map { it.versionId }
+        } else {
+            state.mojangCatalog
+                .filter { state.showSnapshotsInCatalog || it.type == "release" }
+                .map { it.id }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF281704),
-                            SolarSurface,
-                            SolarSurfaceLow
-                        )
-                    )
-                )
-                .padding(20.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SolarPillBadge(
-                        text = if (state.selectedVersion.isPrimaryTarget) {
-                            "FOCO PRINCIPAL • MC ${state.selectedVersion.versionId}"
-                        } else {
-                            "COMPATÍVEL • MC ${state.selectedVersion.versionId}"
-                        },
-                        backgroundColor = SolarAmber.copy(alpha = 0.18f),
-                        contentColor = SolarGold
-                    )
+        item {
+            SectionHeader(
+                title = "Instâncias Isoladas & Downloader Oficial",
+                subtitle = "Cada instância tem sua própria pasta .minecraft, mods/ e options.txt verificado"
+            )
+        }
 
-                    if (state.deviceSpecs.isSnapdragon685OrAdreno610Class) {
-                        SolarPillBadge(
-                            text = "CALIBRADO P/ ADRENO 610",
-                            backgroundColor = SolarSuccess.copy(alpha = 0.18f),
-                            contentColor = SolarSuccess
+        // Criador de nova instância conectado ao version_manifest_v2.json completo da Mojang
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = SolarSurface),
+                border = BorderStroke(1.dp, SolarBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Criar Nova Instância Isolada",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SolarGold
                         )
+                        OutlinedButton(
+                            onClick = onFetchMojangCatalog,
+                            enabled = !state.isFetchingCatalog,
+                            border = BorderStroke(1.dp, SolarAmber),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = SolarGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.isFetchingCatalog) {
+                                    "Buscando..."
+                                } else if (state.mojangCatalog.isEmpty()) {
+                                    "Carregar Todas Versões Mojang"
+                                } else {
+                                    "${state.mojangCatalog.size} versões oficiais"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarGold
+                            )
+                        }
                     }
-                }
 
-                Text(
-                    text = "Minecraft ${state.selectedVersion.versionId}",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = SolarTextPrimary
-                )
+                    OutlinedTextField(
+                        value = newInstanceName,
+                        onValueChange = { newInstanceName = it },
+                        label = { Text("Nome da Instância (opcional)") },
+                        placeholder = { Text("Ex.: Survival Amigos $selectedVersionToCreate") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                Text(
-                    text = "Perfil ${state.selectedProfile.titlePt} • Escala ${state.selectedProfile.resolutionScalePercent}% • " +
-                        "${state.selectedProfile.renderDistanceChunks} Chunks • Heap ${state.memoryBudget.recommendedHeapMb} MB",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SolarTextSecondary
-                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Versão selecionada: $selectedVersionToCreate",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SolarTextPrimary
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Snapshots",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextMuted
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Switch(
+                                checked = state.showSnapshotsInCatalog,
+                                onCheckedChange = onToggleSnapshots
+                            )
+                        }
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(visibleVersions.take(80)) { verId ->
+                            val isPrimary = verId == MinecraftCompatibilityCatalog.PRIMARY_PRIORITY_VERSION
+                            FilterChip(
+                                selected = selectedVersionToCreate == verId,
+                                onClick = { selectedVersionToCreate = verId },
+                                label = {
+                                    Text(if (isPrimary) "$verId ★" else verId)
+                                }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ModLoaderType.entries.forEach { loader ->
+                            FilterChip(
+                                selected = selectedLoader == loader,
+                                onClick = { selectedLoader = loader },
+                                label = { Text(loader.displayLabel) }
+                            )
+                        }
+                    }
+
+                    if (selectedLoader == ModLoaderType.FABRIC) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Solar Boost Pack (Modrinth SHA-512)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SolarTextPrimary
+                                )
+                                Text(
+                                    text = "Baixa Sodium, Lithium, FerriteCore, ImmediatelyFast e EntityCulling oficiais.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = includeBoostPack,
+                                onCheckedChange = { includeBoostPack = it }
+                            )
+                        }
+                    }
+
                     Button(
-                        onClick = onClickLaunchPreview,
+                        onClick = {
+                            val finalName = newInstanceName.trim().ifBlank {
+                                "Solar $selectedVersionToCreate (${selectedLoader.displayLabel})"
+                            }
+                            onCreateInstance(
+                                finalName,
+                                selectedVersionToCreate,
+                                selectedLoader,
+                                includeBoostPack
+                            )
+                            newInstanceName = ""
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SolarAmber,
-                            contentColor = Color(0xFF170E00)
+                            contentColor = Color(0xFF1A1000)
                         ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null)
+                        Icon(imageVector = Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "PREPARAR JOGO (ETAPA 3/4)",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onGoToAccounts,
-                        border = BorderStroke(1.dp, SolarBorder),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Text(text = "Conta", color = SolarGold)
+                        Text("CRIAR INSTÂNCIA COM OPTIONS.TXT OTIMIZADO")
                     }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun VersionChipCard(
-    preset: MinecraftVersionPreset,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val bgColor by animateColorAsState(
-        targetValue = if (isSelected) Color(0xFF2D1B03) else SolarSurface,
-        label = "versionBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) SolarAmber else SolarBorder,
-        label = "versionBorder"
-    )
-
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = bgColor),
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .width(168.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        // Lista de instâncias criadas
+        items(state.instances) { instance ->
+            val isSelected = state.selectedInstance?.id == instance.id
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isSelected) Color(0xFF231706) else SolarSurface
+                ),
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) SolarAmber else SolarBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectInstance(instance.id) }
             ) {
-                Text(
-                    text = preset.versionId,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (isSelected) SolarGold else SolarTextPrimary
-                )
-                if (preset.isPrimaryTarget) {
-                    SolarPillBadge(
-                        text = "ALVO #1",
-                        backgroundColor = SolarAmber,
-                        contentColor = Color(0xFF1A1000)
-                    )
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = instance.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (isSelected) SolarGold else SolarTextPrimary
+                            )
+                            Text(
+                                text = "MC ${instance.minecraftVersion} • ${instance.loaderType.displayLabel}" +
+                                    (instance.fabricLoaderVersion?.let { " ($it)" } ?: "") +
+                                    " • Perfil ${instance.performanceProfile.titlePt}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextSecondary
+                            )
+                        }
+
+                        if (state.instances.size > 1) {
+                            IconButton(onClick = { onDeleteInstance(instance.id) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remover instância",
+                                    tint = SolarDanger
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${instance.status.labelPt} • ${instance.installedModCount} mods",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (instance.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE) {
+                                SolarSuccess
+                            } else {
+                                SolarGold
+                            }
+                        )
+
+                        OutlinedButton(
+                            onClick = { onDownloadAndVerifyInstance(instance) },
+                            enabled = state.activeDownloadProgress == null,
+                            border = BorderStroke(1.dp, SolarAmber),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                tint = SolarGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (instance.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE) {
+                                    "Reverificar SHA"
+                                } else {
+                                    "Baixar Oficial"
+                                },
+                                color = SolarGold
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = preset.familyLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = SolarTextSecondary
-            )
-            Text(
-                text = "Java ${preset.requiredJava.majorVersion}",
-                style = MaterialTheme.typography.labelSmall,
-                color = SolarTextMuted
-            )
+        }
+
+        // Inspeção transparente do options.txt real gravado no disco
+        if (optionsTxtPreview.isNotBlank()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SolarSurfaceLow),
+                    border = BorderStroke(1.dp, SolarBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Arquivo real gravado (.minecraft/options.txt):",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SolarGold
+                        )
+                        Text(
+                            text = optionsTxtPreview,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarTextSecondary
+                        )
+                        if (installedModsForSelected.isNotEmpty()) {
+                            HorizontalDivider(color = SolarBorder)
+                            Text(
+                                text = "Mods SHA-512 presentes em .minecraft/mods/:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SolarSuccess
+                            )
+                            Text(
+                                text = installedModsForSelected.joinToString("\n"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextPrimary
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -857,9 +1209,19 @@ private fun DisplayAndThemePreferencesCard(
 
 @Composable
 private fun AccountsAndOfflineTabContent(
-    hasValidatedMicrosoftLicense: Boolean,
-    onClickMicrosoftLoginPreview: () -> Unit
+    state: SolarUiState,
+    onSaveCustomClientId: (String) -> Unit,
+    onStartMicrosoftDeviceSignIn: () -> Unit,
+    onCancelMicrosoftSignIn: () -> Unit,
+    onSignOutAccount: () -> Unit,
+    onActivateLegitimateOfflineMode: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+    var clientIdInput by remember(state.customMicrosoftClientId) {
+        mutableStateOf(state.customMicrosoftClientId)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
@@ -868,11 +1230,80 @@ private fun AccountsAndOfflineTabContent(
         item {
             SectionHeader(
                 title = "Contas & Modo Offline Legítimo",
-                subtitle = "Transparência total e respeito integral ao EULA oficial da Mojang / Microsoft"
+                subtitle = "Criptografia Android Keystore (AES-256-GCM) e conformidade total com o EULA da Mojang"
             )
         }
 
-        // Card 1: Login Oficial Microsoft (Padrão)
+        // Configuração Opção A: Secret do GitHub + Campo configurável no app
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = SolarSurfaceLow),
+                border = BorderStroke(1.dp, SolarBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Configuração do Microsoft Client ID (Opção A)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SolarGold
+                    )
+                    val hasSecretBuildId = BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
+                    Text(
+                        text = if (hasSecretBuildId) {
+                            "• Secret do GitHub Actions detectado no APK! Você também pode sobrescrevê-lo abaixo se desejar."
+                        } else {
+                            "• Nenhum Secret MICROSOFT_CLIENT_ID embutido neste build. Cole abaixo seu Application (client) ID do Azure ou adicione nos Secrets do GitHub."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SolarTextSecondary
+                    )
+
+                    OutlinedTextField(
+                        value = clientIdInput,
+                        onValueChange = { clientIdInput = it },
+                        label = { Text("Application (client) ID — Azure") },
+                        placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (state.effectiveMicrosoftClientId != null) {
+                                "ID válido configurado"
+                            } else {
+                                "Aguardando GUID válido"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.effectiveMicrosoftClientId != null) SolarSuccess else SolarOrange
+                        )
+                        OutlinedButton(
+                            onClick = { onSaveCustomClientId(clientIdInput) },
+                            border = BorderStroke(1.dp, SolarAmber),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Salvar ID no App", color = SolarGold)
+                        }
+                    }
+
+                    Text(
+                        text = OfflineModePolicy.AZURE_MOJANG_APPROVAL_EXPLANATION,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SolarTextMuted
+                    )
+                }
+            }
+        }
+
+        // Card 1: Login Oficial Microsoft (Device Code -> Xbox -> XSTS -> Minecraft Services)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -882,7 +1313,7 @@ private fun AccountsAndOfflineTabContent(
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -898,37 +1329,136 @@ private fun AccountsAndOfflineTabContent(
                         )
                     }
 
-                    Text(
-                        text = OfflineModePolicy.OFFICIAL_AUTH_DESCRIPTION,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SolarTextPrimary
-                    )
+                    if (state.validatedAccount != null) {
+                        val acc = state.validatedAccount
+                        Surface(
+                            color = SolarSuccess.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, SolarSuccess),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Conta Oficial Validada: ${acc.minecraftUsername}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = SolarSuccess
+                                )
+                                Text(
+                                    text = "UUID Oficial: ${acc.minecraftUuid}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextPrimary
+                                )
+                                Text(
+                                    text = "Licença Minecraft: Java Edition confirmada • Tokens criptografados no Android Keystore",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextSecondary
+                                )
+                            }
+                        }
 
-                    Text(
-                        text = "• Permite jogar em servidores originais (online-mode ligado), carregar sua skin/capa oficial e liberar o Modo Offline Legítimo neste aparelho.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SolarTextSecondary
-                    )
-
-                    Button(
-                        onClick = onClickMicrosoftLoginPreview,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SolarAmber,
-                            contentColor = Color(0xFF1A1000)
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                        OutlinedButton(
+                            onClick = onSignOutAccount,
+                            border = BorderStroke(1.dp, SolarDanger),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Sair e Apagar Cofre Criptografado", color = SolarDanger)
+                        }
+                    } else {
                         Text(
-                            text = "ENTRAR COM MICROSOFT (CÓDIGO NA TELA — ETAPA 3)",
-                            style = MaterialTheme.typography.labelLarge
+                            text = OfflineModePolicy.OFFICIAL_AUTH_DESCRIPTION,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SolarTextPrimary
+                        )
+
+                        if (state.activeDeviceChallenge != null) {
+                            val challenge = state.activeDeviceChallenge
+                            Surface(
+                                color = SolarSurfaceLow,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, SolarAmber),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Digite este código em ${challenge.verificationUri}:",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SolarTextSecondary
+                                    )
+                                    Text(
+                                        text = challenge.userCode,
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = SolarGold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(challenge.userCode))
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copiar Código")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(challenge.userCode))
+                                                runCatching { uriHandler.openUri(challenge.verificationUri) }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SolarAmber,
+                                                contentColor = Color(0xFF1A1000)
+                                            )
+                                        ) {
+                                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Abrir Navegador")
+                                        }
+                                    }
+                                    TextButton(onClick = onCancelMicrosoftSignIn) {
+                                        Text("Cancelar tentativa", color = SolarDanger)
+                                    }
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = onStartMicrosoftDeviceSignIn,
+                                enabled = !state.isSigningIn && state.effectiveMicrosoftClientId != null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SolarAmber,
+                                    contentColor = Color(0xFF1A1000)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (state.effectiveMicrosoftClientId != null) {
+                                        "ENTRAR COM MICROSOFT (GERAR CÓDIGO NA TELA)"
+                                    } else {
+                                        "CONFIGURE O CLIENT ID ACIMA PARA ENTRAR"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+
+                    state.authStatusMessagePt?.let { statusMsg ->
+                        Text(
+                            text = statusMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (state.isAuthPendingMojangApproval) SolarOrange else SolarGold
                         )
                     }
                 }
             }
         }
 
-        // Card 2: Modo Offline Legítimo (Bloqueado até validar conta Microsoft)
+        // Card 2: Modo Offline Legítimo (Destravado apenas após validação Microsoft real)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -952,7 +1482,7 @@ private fun AccountsAndOfflineTabContent(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = if (hasValidatedMicrosoftLicense) SolarSuccess else SolarOrange
+                                tint = if (state.hasValidatedMicrosoftLicense) SolarSuccess else SolarOrange
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
@@ -963,21 +1493,38 @@ private fun AccountsAndOfflineTabContent(
                         }
 
                         SolarPillBadge(
-                            text = if (hasValidatedMicrosoftLicense) "DESBLOQUEADO" else "AGUARDANDO CONTA OFICIAL",
-                            backgroundColor = if (hasValidatedMicrosoftLicense) {
+                            text = if (state.hasValidatedMicrosoftLicense) "LIBERADO" else "BLOQUEADO",
+                            backgroundColor = if (state.hasValidatedMicrosoftLicense) {
                                 SolarSuccess.copy(alpha = 0.2f)
                             } else {
                                 SolarOrange.copy(alpha = 0.18f)
                             },
-                            contentColor = if (hasValidatedMicrosoftLicense) SolarSuccess else SolarGold
+                            contentColor = if (state.hasValidatedMicrosoftLicense) SolarSuccess else SolarGold
                         )
                     }
 
                     Text(
-                        text = SolarStateFactory.offlineStatusSummary(hasValidatedMicrosoftLicense),
+                        text = SolarStateFactory.offlineStatusSummary(state.validatedAccount),
                         style = MaterialTheme.typography.bodyMedium,
                         color = SolarGold
                     )
+
+                    if (state.activeOfflineSession != null) {
+                        Surface(
+                            color = SolarSurfaceLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SolarSuccess),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Sessão Offline Legítima pronta: Jogador ${state.activeOfflineSession.username} " +
+                                    "(UUID fixo oficial ${state.activeOfflineSession.uuid}).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarSuccess,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
 
                     HorizontalDivider(color = SolarBorder)
 
@@ -1002,14 +1549,14 @@ private fun AccountsAndOfflineTabContent(
                     }
 
                     OutlinedButton(
-                        onClick = {},
-                        enabled = hasValidatedMicrosoftLicense,
+                        onClick = onActivateLegitimateOfflineMode,
+                        enabled = state.hasValidatedMicrosoftLicense,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (hasValidatedMicrosoftLicense) {
-                                "Iniciar Sessão Offline Legítima"
+                            text = if (state.hasValidatedMicrosoftLicense) {
+                                "Ativar Sessão Offline Legítima (${state.validatedAccount?.minecraftUsername})"
                             } else {
                                 "Bloqueado: valide sua conta Microsoft primeiro"
                             }

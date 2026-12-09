@@ -1,15 +1,22 @@
 package com.solarclient.launcher.ui
 
+import com.solarclient.launcher.BuildConfig
+import com.solarclient.launcher.core.account.OfflineLaunchSession
 import com.solarclient.launcher.core.account.OfflineModePolicy
+import com.solarclient.launcher.core.auth.DeviceCodeChallenge
+import com.solarclient.launcher.core.download.DownloadProgressSnapshot
+import com.solarclient.launcher.core.download.MojangManifestEntry
 import com.solarclient.launcher.core.hardware.DeviceSpecs
+import com.solarclient.launcher.core.instance.SolarInstance
 import com.solarclient.launcher.core.profile.MemoryBudgetResult
 import com.solarclient.launcher.core.profile.SafeMemoryCalculator
 import com.solarclient.launcher.core.profile.SolarPerformanceProfile
-import com.solarclient.launcher.core.version.MinecraftCompatibilityCatalog
-import com.solarclient.launcher.core.version.MinecraftVersionPreset
+import com.solarclient.launcher.core.security.MicrosoftClientIdResolver
+import com.solarclient.launcher.core.security.ValidatedMinecraftAccount
 
 enum class SolarTab(val labelPt: String) {
     HOME("Início"),
+    INSTANCES("Instâncias"),
     PROFILES("Perfis & FPS"),
     ACCOUNTS("Contas"),
     HARDWARE("Hardware")
@@ -18,17 +25,50 @@ enum class SolarTab(val labelPt: String) {
 data class SolarUiState(
     val currentTab: SolarTab = SolarTab.HOME,
     val selectedProfile: SolarPerformanceProfile = SolarPerformanceProfile.BALANCED,
-    val selectedVersion: MinecraftVersionPreset = MinecraftCompatibilityCatalog.featuredVersions.first(),
     val amoledTrueBlack: Boolean = true,
     val prefer120HzUi: Boolean = true,
     val deviceSpecs: DeviceSpecs,
     val memoryBudget: MemoryBudgetResult,
-    val hasValidatedMicrosoftLicense: Boolean = false
-)
+    // Contas e Autenticação (Etapa 3)
+    val validatedAccount: ValidatedMinecraftAccount? = null,
+    val activeOfflineSession: OfflineLaunchSession? = null,
+    val customMicrosoftClientId: String = "",
+    val activeDeviceChallenge: DeviceCodeChallenge? = null,
+    val isSigningIn: Boolean = false,
+    val authStatusMessagePt: String? = null,
+    val isAuthPendingMojangApproval: Boolean = false,
+    // Instâncias e Catálogo Mojang (Etapa 3)
+    val instances: List<SolarInstance> = emptyList(),
+    val selectedInstanceId: String = "",
+    val mojangCatalog: List<MojangManifestEntry> = emptyList(),
+    val showSnapshotsInCatalog: Boolean = false,
+    val isFetchingCatalog: Boolean = false,
+    val activeDownloadProgress: DownloadProgressSnapshot? = null,
+    val downloaderStatusMessagePt: String? = null
+) {
+    val hasValidatedMicrosoftLicense: Boolean
+        get() = OfflineModePolicy.canUseLegitimateOfflineMode(validatedAccount)
+
+    val effectiveMicrosoftClientId: String?
+        get() = MicrosoftClientIdResolver.resolveEffectiveClientId(
+            customClientIdInApp = customMicrosoftClientId,
+            buildConfigClientId = BuildConfig.MICROSOFT_CLIENT_ID
+        )
+
+    val selectedInstance: SolarInstance?
+        get() = instances.firstOrNull { it.id == selectedInstanceId } ?: instances.firstOrNull()
+}
 
 object SolarStateFactory {
-    fun createInitialState(specs: DeviceSpecs): SolarUiState {
-        val defaultProfile = SolarPerformanceProfile.BALANCED
+
+    fun createInitialState(
+        specs: DeviceSpecs,
+        savedAccount: ValidatedMinecraftAccount?,
+        savedCustomClientId: String,
+        initialInstances: List<SolarInstance>
+    ): SolarUiState {
+        val primaryInstance = initialInstances.firstOrNull()
+        val defaultProfile = primaryInstance?.performanceProfile ?: SolarPerformanceProfile.BALANCED
         val budget = SafeMemoryCalculator.calculate(
             totalRamMb = specs.totalRamMb,
             availableRamMb = specs.availableRamMb,
@@ -37,10 +77,12 @@ object SolarStateFactory {
         )
         return SolarUiState(
             selectedProfile = defaultProfile,
-            selectedVersion = MinecraftCompatibilityCatalog.featuredVersions.first(), // 1.21.11
             deviceSpecs = specs,
             memoryBudget = budget,
-            hasValidatedMicrosoftLicense = false // Etapa 3 conectará a validação real OAuth2
+            validatedAccount = savedAccount,
+            customMicrosoftClientId = savedCustomClientId,
+            instances = initialInstances,
+            selectedInstanceId = primaryInstance?.id.orEmpty()
         )
     }
 
@@ -57,9 +99,9 @@ object SolarStateFactory {
         )
     }
 
-    fun offlineStatusSummary(hasValidatedMicrosoftLicense: Boolean): String {
-        return if (hasValidatedMicrosoftLicense) {
-            "Liberado neste aparelho para uso legítimo sem internet."
+    fun offlineStatusSummary(account: ValidatedMinecraftAccount?): String {
+        return if (OfflineModePolicy.canUseLegitimateOfflineMode(account)) {
+            "Liberado neste aparelho para a conta validada ${account?.minecraftUsername} (${account?.minecraftUuid})."
         } else {
             OfflineModePolicy.OFFLINE_UNLOCK_REQUIREMENT
         }
