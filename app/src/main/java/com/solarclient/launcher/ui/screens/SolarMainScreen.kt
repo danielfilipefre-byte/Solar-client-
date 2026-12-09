@@ -177,7 +177,7 @@ fun SolarMainScreen(
 
                 SolarTab.MODULES -> ModulesTabContent(
                     moduleState = state.moduleState,
-                    onToggleModule = { moduleId -> uiState = uiState.copy(moduleState = uiState.moduleState.toggled(moduleId)) }
+                    onToggleModule = onToggleModule
                 )
 
                 SolarTab.PROFILES -> ProfilesTabContent(
