@@ -1,5 +1,6 @@
 package com.solarclient.launcher.core.instance
 
+import com.solarclient.launcher.core.io.AtomicFiles
 import com.solarclient.launcher.core.profile.SolarPerformanceProfile
 import com.solarclient.launcher.core.version.MinecraftCompatibilityCatalog
 import org.json.JSONArray
@@ -198,7 +199,9 @@ class SolarInstanceManager(private val rootStorageDir: File) {
             put("status", instance.status.name)
             put("createdAtEpochSec", instance.createdAtEpochSec)
         }
-        File(dir, "instance.json").writeText(json.toString(2), Charsets.UTF_8)
+        // Escrita atômica: se o processo morrer no meio, o instance.json antigo
+        // continua válido e a instância nunca "desaparece" do launcher.
+        AtomicFiles.writeText(File(dir, "instance.json"), json.toString(2))
     }
 
     private fun parseInstanceJson(rawJson: String, dir: File): SolarInstance {
@@ -332,7 +335,7 @@ object OptionsTxtGenerator {
                 append(k).append(':').append(v).append('\n')
             }
         }
-        targetFile.writeText(serialized, Charsets.UTF_8)
+        AtomicFiles.writeText(targetFile, serialized)
 
         // Também grava metadados auxiliares de escala de resolução do Solar Client para a Etapa 4 (SurfaceView)
         val solarRenderConfig = JSONObject().apply {
@@ -344,6 +347,9 @@ object OptionsTxtGenerator {
             put("boostModsTarget", JSONArray(listOf("sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling")))
         }
         val configDir = File(targetFile.parentFile, "config").apply { mkdirs() }
-        File(configDir, "solar_client_profile.json").writeText(solarRenderConfig.toString(2), Charsets.UTF_8)
+        AtomicFiles.writeText(
+            File(configDir, "solar_client_profile.json"),
+            solarRenderConfig.toString(2)
+        )
     }
 }

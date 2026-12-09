@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -98,6 +98,7 @@ import com.solarclient.launcher.ui.theme.SolarFlare
 import com.solarclient.launcher.ui.theme.SolarGold
 import com.solarclient.launcher.ui.theme.SolarOrange
 import com.solarclient.launcher.ui.theme.SolarSuccess
+import com.solarclient.launcher.ui.theme.SolarWarning
 import com.solarclient.launcher.ui.theme.SolarSurface
 import com.solarclient.launcher.ui.theme.SolarSurfaceHigh
 import com.solarclient.launcher.ui.theme.SolarSurfaceLow
@@ -110,6 +111,7 @@ fun SolarMainScreen(
     state: SolarUiState,
     installedModsForSelected: List<String>,
     optionsTxtPreview: String,
+    buildInfoLabel: String,
     onSelectTab: (SolarTab) -> Unit,
     onSelectProfile: (SolarPerformanceProfile) -> Unit,
     onToggleAmoled: (Boolean) -> Unit,
@@ -125,10 +127,14 @@ fun SolarMainScreen(
     onCreateInstance: (name: String, mcVersion: String, loader: ModLoaderType, boostPack: Boolean) -> Unit,
     onSelectInstance: (String) -> Unit,
     onDeleteInstance: (String) -> Unit,
-    onDownloadAndVerifyInstance: (SolarInstance) -> Unit
+    onDownloadAndVerifyInstance: (SolarInstance) -> Unit,
+    onRunPreflight: (SolarInstance) -> Unit,
+    onInstallJavaRuntime: () -> Unit,
+    onLaunchGame: (SolarInstance) -> Unit,
+    onExportDiagnostic: (List<String>) -> Unit,
+    onClearLogs: () -> Unit,
+    onRefreshDiagnostics: () -> Unit
 ) {
-    var showStage4EngineNotice by remember { mutableStateOf(false) }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -158,7 +164,11 @@ fun SolarMainScreen(
                     onGoToInstances = { onSelectTab(SolarTab.INSTANCES) },
                     onGoToAccounts = { onSelectTab(SolarTab.ACCOUNTS) },
                     onInstallSelected = { instance -> onDownloadAndVerifyInstance(instance) },
-                    onLaunchReadyInstancePreview = { showStage4EngineNotice = true }
+                    onLaunchReadyInstancePreview = { instance ->
+                        onRunPreflight(instance)
+                    },
+                    onOpenGameWindow = { instance -> onLaunchGame(instance) },
+                    onGoToDiagnostics = { onSelectTab(SolarTab.DIAGNOSTICS) }
                 )
 
                 SolarTab.INSTANCES -> InstancesTabContent(
@@ -194,36 +204,19 @@ fun SolarMainScreen(
                     budget = state.memoryBudget,
                     onRefreshHardware = onRefreshHardware
                 )
+
+                SolarTab.DIAGNOSTICS -> DiagnosticsTabContent(
+                    state = state,
+                    buildInfoLabel = buildInfoLabel,
+                    onRefreshDiagnostics = onRefreshDiagnostics,
+                    onExportDiagnostic = onExportDiagnostic,
+                    onClearLogs = onClearLogs,
+                    onInstallJavaRuntime = onInstallJavaRuntime
+                )
             }
         }
     }
 
-    if (showStage4EngineNotice) {
-        AlertDialog(
-            onDismissRequest = { showStage4EngineNotice = false },
-            containerColor = SolarSurface,
-            titleContentColor = SolarGold,
-            textContentColor = SolarTextPrimary,
-            title = {
-                Text("Instância Pronta e Verificada!", style = MaterialTheme.typography.titleLarge)
-            },
-            text = {
-                Text(
-                    text = "Todos os arquivos oficiais do Minecraft, bibliotecas Java, Fabric Loader, " +
-                        "mods do Solar Boost Pack (SHA-512) e o options.txt otimizado já estão gravados " +
-                        "e isolados no armazenamento do aparelho!\n\n" +
-                        "Na próxima etapa (Etapa 4), conectaremos o motor nativo JNI + OpenJDK ARM64 + " +
-                        "LWJGL3 + MobileGlues para abrir a janela 3D do jogo com controles touch.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showStage4EngineNotice = false }) {
-                    Text("Perfeito", color = SolarAmber, fontWeight = FontWeight.Bold)
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -306,7 +299,8 @@ private fun SolarBottomNavigation(
             SolarTab.INSTANCES to Icons.Default.FolderSpecial,
             SolarTab.PROFILES to Icons.Default.Speed,
             SolarTab.ACCOUNTS to Icons.Default.AccountCircle,
-            SolarTab.HARDWARE to Icons.Default.Memory
+            SolarTab.HARDWARE to Icons.Default.Memory,
+            SolarTab.DIAGNOSTICS to Icons.Default.BugReport
         )
 
         items.forEach { (tab, icon) ->
@@ -335,7 +329,9 @@ private fun HomeTabContent(
     onGoToInstances: () -> Unit,
     onGoToAccounts: () -> Unit,
     onInstallSelected: (SolarInstance) -> Unit,
-    onLaunchReadyInstancePreview: () -> Unit
+    onLaunchReadyInstancePreview: (SolarInstance) -> Unit,
+    onOpenGameWindow: (SolarInstance) -> Unit,
+    onGoToDiagnostics: () -> Unit
 ) {
     val activeInstance = state.selectedInstance
     val (requiredJava, recommendedRenderer) = MinecraftCompatibilityCatalog.resolveRuntimeForAnyVersion(
@@ -442,7 +438,7 @@ private fun HomeTabContent(
                                 onClick = {
                                     if (activeInstance != null) {
                                         if (isReady) {
-                                            onLaunchReadyInstancePreview()
+                                            onLaunchReadyInstancePreview(activeInstance)
                                         } else {
                                             onInstallSelected(activeInstance)
                                         }
@@ -466,7 +462,7 @@ private fun HomeTabContent(
                                 Text(
                                     text = when {
                                         isInstalling -> "BAIXANDO E VERIFICANDO..."
-                                        isReady -> "INSTÂNCIA PRONTA (MOTOR ETAPA 4)"
+                                        isReady -> "VERIFICAR E JOGAR"
                                         else -> "BAIXAR JOGO + BOOST PACK"
                                     },
                                     style = MaterialTheme.typography.labelLarge
@@ -480,6 +476,65 @@ private fun HomeTabContent(
                                 modifier = Modifier.height(52.dp)
                             ) {
                                 Text(text = "Instâncias", color = SolarGold)
+                            }
+                        }
+
+                        // Pré-voo: resultado real da checagem (arquivos, Java, conta, RAM, térmico)
+                        state.lastPreflight?.let { preflight ->
+                            val color = when {
+                                preflight.hasBlocker -> SolarDanger
+                                preflight.warningCount > 0 -> SolarWarning
+                                else -> SolarSuccess
+                            }
+                            Surface(
+                                color = SolarSurfaceHigh,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = "PRÉ-VOO DE LANÇAMENTO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = color
+                                    )
+                                    Text(
+                                        text = preflight.summaryPt(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SolarTextSecondary
+                                    )
+                                    if (preflight.hasBlocker) {
+                                        TextButton(onClick = onGoToDiagnostics) {
+                                            Text(
+                                                text = "Ver diagnóstico completo ->",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SolarAmber
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeInstance != null && activeInstance.status == InstanceReadyStatus.READY_FOR_STAGE4_ENGINE) {
+                            OutlinedButton(
+                                onClick = { onOpenGameWindow(activeInstance) },
+                                border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = SolarGold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "ABRIR JANELA DO JOGO (GLES 3.2 + HUD)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarGold
+                                )
                             }
                         }
 
@@ -1730,7 +1785,7 @@ private fun HardwareGroupCard(
 }
 
 @Composable
-private fun SectionHeader(title: String, subtitle: String) {
+internal fun SectionHeader(title: String, subtitle: String) {
     Column {
         Text(
             text = title,

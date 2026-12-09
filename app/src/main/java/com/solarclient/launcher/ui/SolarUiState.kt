@@ -6,6 +6,7 @@ import com.solarclient.launcher.core.account.OfflineModePolicy
 import com.solarclient.launcher.core.auth.DeviceCodeChallenge
 import com.solarclient.launcher.core.download.DownloadProgressSnapshot
 import com.solarclient.launcher.core.download.MojangManifestEntry
+import com.solarclient.launcher.core.game.PreflightResult
 import com.solarclient.launcher.core.hardware.DeviceSpecs
 import com.solarclient.launcher.core.instance.SolarInstance
 import com.solarclient.launcher.core.profile.MemoryBudgetResult
@@ -19,7 +20,8 @@ enum class SolarTab(val labelPt: String) {
     INSTANCES("Instâncias"),
     PROFILES("Perfis & FPS"),
     ACCOUNTS("Contas"),
-    HARDWARE("Hardware")
+    HARDWARE("Hardware"),
+    DIAGNOSTICS("Diagnóstico")
 }
 
 data class SolarUiState(
@@ -44,7 +46,13 @@ data class SolarUiState(
     val showSnapshotsInCatalog: Boolean = false,
     val isFetchingCatalog: Boolean = false,
     val activeDownloadProgress: DownloadProgressSnapshot? = null,
-    val downloaderStatusMessagePt: String? = null
+    val downloaderStatusMessagePt: String? = null,
+    // Motor e Runtime (Etapa 4A)
+    val lastPreflight: PreflightResult? = null,
+    val runtimeStatusMessagePt: String? = null,
+    // Diagnóstico (Etapa 4A — obrigatório)
+    val diagnosticsLogPreview: String = "",
+    val diagnosticsStatusPt: String? = null
 ) {
     val hasValidatedMicrosoftLicense: Boolean
         get() = OfflineModePolicy.canUseLegitimateOfflineMode(validatedAccount)
@@ -60,6 +68,46 @@ data class SolarUiState(
 }
 
 object SolarStateFactory {
+
+    /**
+     * Estado mínimo usado **antes** de o hardware ser lido (tela de carregamento).
+     * Isso permite desenhar o primeiro frame imediatamente, sem bloquear a Main thread
+     * com `HardwareDetector`/Keystore/IO (correção de auditoria da Etapa 4A).
+     */
+    fun createLoadingState(versionName: String = BuildConfig.VERSION_NAME): SolarUiState {
+        val placeholderSpecs = DeviceSpecs(
+            manufacturer = "Detectando…",
+            brand = "",
+            model = "",
+            deviceCodename = "",
+            socModel = "Detectando hardware…",
+            cpuArchitecture = "arm64-v8a",
+            cpuCores = Runtime.getRuntime().availableProcessors(),
+            maxCpuFreqMhz = null,
+            totalRamMb = 0,
+            availableRamMb = 0,
+            isLowRamDevice = false,
+            gpuVendor = "Detectando…",
+            gpuRenderer = "Detectando…",
+            glEsVersion = "—",
+            androidRelease = "—",
+            sdkInt = 0,
+            displayResolution = "—",
+            maxRefreshRateHz = 60
+        )
+        // O modelo do aparelho é lido aqui mesmo: é O(1), não abre EGL nem disco,
+        // e evita mostrar "Detectando…" para sempre caso a leitura completa falhe.
+        val deviceModel = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+        return SolarUiState(
+            deviceSpecs = placeholderSpecs.copy(model = deviceModel),
+            memoryBudget = SafeMemoryCalculator.calculate(
+                totalRamMb = 4096,
+                availableRamMb = 2048,
+                profile = SolarPerformanceProfile.BALANCED
+            ),
+            downloaderStatusMessagePt = "Solar Client $versionName carregando…"
+        )
+    }
 
     fun createInitialState(
         specs: DeviceSpecs,

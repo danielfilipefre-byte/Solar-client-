@@ -57,11 +57,17 @@ interface OfficialHttpFetcher {
     fun downloadToFile(url: String, destinationFile: File)
 }
 
+/**
+ * Fetcher padrão: texto via `HttpURLConnection` e **download com retomada** via
+ * [UrlConnectionRangeTransport] (correção de auditoria da Etapa 4A: antes o `.part`
+ * era descartado a cada tentativa).
+ */
 object UrlConnectionOfficialFetcher : OfficialHttpFetcher {
 
-    private const val USER_AGENT = "SolarClient-Android/0.2.0 (github.com/danielfilipefre-byte/Solar-client-)"
+    private const val USER_AGENT = ParallelDownloadEngine.DEFAULT_USER_AGENT
     private const val CONNECT_TIMEOUT_MS = 20_000
     private const val READ_TIMEOUT_MS = 45_000
+    private val rangeTransport = UrlConnectionRangeTransport(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
 
     override fun fetchText(url: String): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -69,7 +75,7 @@ object UrlConnectionOfficialFetcher : OfficialHttpFetcher {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept", "application/json, text/plain, */*")
         }
         return try {
             val code = conn.responseCode
@@ -84,29 +90,17 @@ object UrlConnectionOfficialFetcher : OfficialHttpFetcher {
 
     override fun downloadToFile(url: String, destinationFile: File) {
         destinationFile.parentFile?.mkdirs()
-        val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code ao baixar ${destinationFile.name}")
-            }
-            conn.inputStream.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
-                }
-            }
-            if (!tempFile.renameTo(destinationFile)) {
-                tempFile.copyTo(destinationFile, overwrite = true)
-                tempFile.delete()
-            }
-        } finally {
-            conn.disconnect()
+        val part = File(destinationFile.parentFile, destinationFile.name + ".part")
+        rangeTransport.transfer(
+            url = url,
+            rangeStartByte = 0L,
+            destinationPartFile = part,
+            userAgent = USER_AGENT
+        )
+        if (!part.exists()) throw IllegalStateException("Download vazio de ${destinationFile.name}")
+        if (!part.renameTo(destinationFile)) {
+            part.copyTo(destinationFile, overwrite = true)
+            part.delete()
         }
     }
 }
@@ -117,11 +111,26 @@ object UrlConnectionOfficialFetcher : OfficialHttpFetcher {
  * Fontes oficiais usadas em tempo de execução:
  * - Manifesto universal Mojang: https://piston-meta.mojang.com/mc/game/version_manifest_v2.json
  * - Bibliotecas Mojang: https://libraries.minecraft.net/... (verificação SHA-1 estrita)
+ * - Assets Mojang (sons/ícones/fontes): https://resources.download.minecraft.net (SHA-1 estrito)
  * - Fabric Meta API: https://meta.fabricmc.net/v2/versions/loader/<mcVersion>
  * - Modrinth API v2: https://api.modrinth.com/v2/project/<slug>/version (verificação SHA-512 estrita)
+ *
+ * **O que mudou na Etapa 4A (auditoria):**
+ *  1. `assets/objects` completo (sons, ícones, fontes, idiomas) agora é baixado — antes não era.
+ *  2. Bibliotecas e assets são baixados em **paralelo** (6 conexões) e com **retomada**.
+ *  3. Bibliotecas desktop (`org.lwjgl*`, `jinput`, `twitch`) são filtradas e `jna`,
+ *     `oshi-core` e `asm-all` são substituídas por versões que funcionam no Android.
+ *  4. As bibliotecas Maven do Fabric (`fabric-loader`, `intermediary`, Mixin, ASM) finalmente
+ *     são baixadas — antes só o JSON do perfil era gravado.
+ *
+ * `downloadMode` permite escolher entre verificação estrita (padrão) ou tolerante para
+ * redes escolares/proxies que quebram SHA — mas o padrão nunca aceita hash errado.
  */
 class OfficialContentDownloader(
-    private val fetcher: OfficialHttpFetcher = UrlConnectionOfficialFetcher
+    private val fetcher: OfficialHttpFetcher = UrlConnectionOfficialFetcher,
+    private val engine: ParallelDownloadEngine = ParallelDownloadEngine(),
+    private val nativeOsName: String = "android",
+    private val nativeOsArch: String = "arm64"
 ) {
 
     companion object {
@@ -169,6 +178,7 @@ class OfficialContentDownloader(
             val versionsDir = File(sharedCache, "versions/${instance.minecraftVersion}").apply { mkdirs() }
             val librariesDir = File(sharedCache, "libraries").apply { mkdirs() }
             val indexesDir = File(sharedCache, "assets/indexes").apply { mkdirs() }
+            val objectsDir = File(sharedCache, "assets/objects").apply { mkdirs() }
             val gameDir = instanceManager.getGameDirectory(instance.id).apply { mkdirs() }
             val modsDir = File(gameDir, "mods").apply { mkdirs() }
 
@@ -193,15 +203,11 @@ class OfficialContentDownloader(
             )
 
             val versionJsonFile = File(versionsDir, "${entry.id}.json")
-            downloadAndVerifySha1(
-                url = entry.url,
-                target = versionJsonFile,
-                expectedSha1 = entry.sha1
-            )
+            downloadAndVerifySha1(url = entry.url, target = versionJsonFile, expectedSha1 = entry.sha1)
 
             val versionJson = JSONObject(versionJsonFile.readText(Charsets.UTF_8))
 
-            // 2. Baixa e verifica SHA-1 do assetIndex JSON oficial
+            // 2. Índice de assets (SHA-1) + download paralelo dos objetos (sons/ícones/fontes)
             val assetIndexObj = versionJson.getJSONObject("assetIndex")
             val assetIndexId = assetIndexObj.getString("id")
             val assetIndexUrl = assetIndexObj.getString("url")
@@ -214,33 +220,43 @@ class OfficialContentDownloader(
                 expectedSha1 = assetIndexSha1
             )
 
-            // 3. Baixa e verifica SHA-1 do client.jar oficial direto da Mojang
+            val assetIndex = MojangAssetIndexParser.parse(assetIndexFile.readText(Charsets.UTF_8))
+            val assetJobs = MojangAssetIndexParser.planDownloads(assetIndex, objectsDir)
+
+            // 3. client.jar oficial da Mojang (SHA-1)
             val clientDownloadObj = versionJson.getJSONObject("downloads").getJSONObject("client")
             val clientJarUrl = clientDownloadObj.getString("url")
             val clientJarSha1 = clientDownloadObj.getString("sha1")
             val clientJarFile = File(versionsDir, "${entry.id}.jar")
 
-            // Coleta bibliotecas Java puras necessárias (ignorando binários nativos Windows/macOS/Linux x86)
-            val libraryArtifacts = extractPortableJavaLibraries(versionJson.getJSONArray("libraries"))
+            // 4. Bibliotecas filtradas/substituídas para Android
+            val libraryResolution = MojangLibraryResolver.resolve(
+                librariesArray = versionJson.getJSONArray("libraries"),
+                runtimeOsName = nativeOsName,
+                runtimeOsArch = nativeOsArch
+            )
 
-            // Se Fabric estiver habilitado, consulta Fabric Meta API
+            // 5. Fabric (se aplicável): baixa as bibliotecas Maven de verdade
             var resolvedFabricVersion: String? = null
+            var fabricArtifacts: List<MavenArtifact> = emptyList()
             if (instance.loaderType == ModLoaderType.FABRIC) {
                 onProgress(
                     DownloadProgressSnapshot(
                         stageTitlePt = "Consultando Fabric Meta API",
                         detailPt = "Buscando loader estável para ${entry.id}...",
-                        completedItems = 1,
-                        totalItems = libraryArtifacts.size + 8
+                        completedItems = 0,
+                        totalItems = 1
                     )
                 )
-                resolvedFabricVersion = installFabricProfileJson(
+                val fabricProfile = installFabricProfileJson(
                     minecraftVersion = entry.id,
                     versionsRootDir = File(sharedCache, "versions")
                 )
+                resolvedFabricVersion = fabricProfile.loaderVersion
+                fabricArtifacts = FabricMavenResolver.parseProfileLibraries(fabricProfile.profileJson)
             }
 
-            // Resolve Solar Boost Pack via API oficial do Modrinth (SHA-512)
+            // 6. Mods do Solar Boost Pack via API oficial do Modrinth (SHA-512)
             val resolvedBoostMods = if (
                 instance.loaderType == ModLoaderType.FABRIC && instance.includeSolarBoostPack
             ) {
@@ -249,15 +265,15 @@ class OfficialContentDownloader(
                 emptyList()
             }
 
-            val totalSteps = 1 + libraryArtifacts.size + resolvedBoostMods.size
-            var doneSteps = 0
-
+            // -----------------------------------------------------------------
+            // FASE 1 — client.jar (uma única conexão, arquivo grande)
+            // -----------------------------------------------------------------
             onProgress(
                 DownloadProgressSnapshot(
                     stageTitlePt = "Baixando Minecraft ${entry.id} oficial",
                     detailPt = "Verificando SHA-1 do client.jar...",
-                    completedItems = doneSteps,
-                    totalItems = totalSteps
+                    completedItems = 0,
+                    totalItems = 4
                 )
             )
             downloadAndVerifySha1(
@@ -265,36 +281,116 @@ class OfficialContentDownloader(
                 target = clientJarFile,
                 expectedSha1 = clientJarSha1
             )
-            doneSteps++
 
-            // 4. Baixa todas as bibliotecas Java com verificação SHA-1 (pula se já estiver em cache válido!)
-            for (lib in libraryArtifacts) {
-                val libFile = File(librariesDir, lib.relativePath)
+            // -----------------------------------------------------------------
+            // FASE 2 — bibliotecas Java (paralelo + resumo honesto)
+            // -----------------------------------------------------------------
+            onProgress(
+                DownloadProgressSnapshot(
+                    stageTitlePt = "Baixando bibliotecas Java (Android)",
+                    detailPt = "${libraryResolution.portableCount} bibliotecas portáveis, " +
+                        "${libraryResolution.drop.size} de desktop ignoradas",
+                    completedItems = 0,
+                    totalItems = libraryResolution.portableCount.coerceAtLeast(1)
+                )
+            )
+            val libraryJobs = libraryResolution.keep.map { lib ->
+                DownloadJob(
+                    url = lib.url,
+                    targetFile = File(librariesDir, lib.relativePath),
+                    expectedSha1 = lib.sha1,
+                    expectedSizeBytes = lib.sizeBytes,
+                    label = File(lib.relativePath).name
+                )
+            }
+            val librarySummary = engine.downloadAll(libraryJobs) { done, total, label ->
                 onProgress(
                     DownloadProgressSnapshot(
-                        stageTitlePt = "Verificando bibliotecas (${doneSteps}/$totalSteps)",
-                        detailPt = libFile.name,
-                        completedItems = doneSteps,
-                        totalItems = totalSteps
+                        stageTitlePt = "Bibliotecas Java ($done/$total)",
+                        detailPt = label,
+                        completedItems = done,
+                        totalItems = total
                     )
                 )
-                downloadAndVerifySha1(
-                    url = lib.url,
-                    target = libFile,
-                    expectedSha1 = lib.sha1
+            }
+            if (librarySummary.failed > 0) {
+                return DownloadTaskResult.Failure(
+                    "Falha ao baixar ${librarySummary.failed} biblioteca(s) oficial(is). " +
+                        "Primeiro erro: ${librarySummary.failures.firstOrNull() ?: "desconhecido"}"
                 )
-                doneSteps++
             }
 
-            // 5. Baixa os mods do Solar Boost Pack direto do Modrinth com verificação SHA-512
+            // -----------------------------------------------------------------
+            // FASE 3 — assets (sons, ícones, fontes) em paralelo
+            // -----------------------------------------------------------------
+            val assetSummary = if (assetJobs.isNotEmpty()) {
+                onProgress(
+                    DownloadProgressSnapshot(
+                        stageTitlePt = "Baixando assets oficiais (sons e ícones)",
+                        detailPt = "${assetJobs.size} arquivos verificados por SHA-1",
+                        completedItems = 0,
+                        totalItems = assetJobs.size
+                    )
+                )
+                engine.downloadAll(assetJobs) { done, total, label ->
+                    onProgress(
+                        DownloadProgressSnapshot(
+                            stageTitlePt = "Assets oficiais ($done/$total)",
+                            detailPt = label,
+                            completedItems = done,
+                            totalItems = total
+                        )
+                    )
+                }
+            } else {
+                null
+            }
+            if (assetSummary != null && assetSummary.failed > 0) {
+                return DownloadTaskResult.Failure(
+                    "Falha ao baixar ${assetSummary.failed} arquivo(s) de som/ícone. " +
+                        "Primeiro erro: ${assetSummary.failures.firstOrNull() ?: "desconhecido"}"
+                )
+            }
+
+            // -----------------------------------------------------------------
+            // FASE 4 — bibliotecas do Fabric (Maven oficial)
+            // -----------------------------------------------------------------
+            if (fabricArtifacts.isNotEmpty()) {
+                val fabricJobs = FabricMavenResolver.planDownloads(
+                    artifacts = fabricArtifacts,
+                    librariesRootDir = librariesDir,
+                    sha1Lookup = { sha1Url -> runCatching { fetcher.fetchText(sha1Url) }.getOrNull() }
+                )
+                val fabricSummary = engine.downloadAll(fabricJobs) { done, total, label ->
+                    onProgress(
+                        DownloadProgressSnapshot(
+                            stageTitlePt = "Bibliotecas do Fabric ($done/$total)",
+                            detailPt = label,
+                            completedItems = done,
+                            totalItems = total
+                        )
+                    )
+                }
+                if (fabricSummary.failed > 0) {
+                    return DownloadTaskResult.Failure(
+                        "Falha ao baixar ${fabricSummary.failed} biblioteca(s) do Fabric. " +
+                            "Primeiro erro: ${fabricSummary.failures.firstOrNull() ?: "desconhecido"}"
+                    )
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // FASE 5 — Solar Boost Pack (Modrinth, SHA-512)
+            // -----------------------------------------------------------------
+            var installedMods = 0
             for (mod in resolvedBoostMods) {
                 val modFile = File(modsDir, mod.fileName)
                 onProgress(
                     DownloadProgressSnapshot(
                         stageTitlePt = "Instalando Solar Boost Pack (Modrinth)",
                         detailPt = "${mod.displayName} (${mod.fileName})",
-                        completedItems = doneSteps,
-                        totalItems = totalSteps
+                        completedItems = installedMods,
+                        totalItems = resolvedBoostMods.size
                     )
                 )
                 downloadAndVerifySha512(
@@ -302,7 +398,7 @@ class OfficialContentDownloader(
                     target = modFile,
                     expectedSha512 = mod.sha512
                 )
-                doneSteps++
+                installedMods++
             }
 
             // Reaplica o perfil no options.txt garantindo sincronia total
@@ -354,39 +450,37 @@ class OfficialContentDownloader(
         val sha1: String
     )
 
+    /**
+     * Mantido para compatibilidade com os testes da Etapa 3.
+     * Agora delega ao [MojangLibraryResolver] (filtro + substituições de Android).
+     */
     internal fun extractPortableJavaLibraries(librariesArray: JSONArray): List<LibraryArtifactSpec> {
-        val result = mutableListOf<LibraryArtifactSpec>()
-        for (i in 0 until librariesArray.length()) {
-            val libObj = librariesArray.getJSONObject(i)
-            val name = libObj.optString("name", "")
-            // Bibliotecas nativas desktop (:natives-windows, :natives-macos, :natives-linux-x86)
-            // são substituídas na Etapa 4 pelas bibliotecas nativas ARM64 do Android (LWJGL3/OpenAL).
-            if (name.contains(":natives-")) continue
-
-            val artifact = libObj
-                .optJSONObject("downloads")
-                ?.optJSONObject("artifact")
-                ?: continue
-
-            val path = artifact.optString("path", "")
-            val url = artifact.optString("url", "")
-            val sha1 = artifact.optString("sha1", "")
-            if (path.isNotBlank() && url.isNotBlank() && sha1.length == 40) {
-                result.add(LibraryArtifactSpec(relativePath = path, url = url, sha1 = sha1))
-            }
+        val resolved = MojangLibraryResolver.resolve(
+            librariesArray = librariesArray,
+            runtimeOsName = nativeOsName,
+            runtimeOsArch = nativeOsArch
+        )
+        return resolved.keep.map {
+            LibraryArtifactSpec(relativePath = it.relativePath, url = it.url, sha1 = it.sha1)
         }
-        return result
     }
+
+    internal data class FabricProfileResult(
+        val loaderVersion: String,
+        val profileJson: String
+    )
 
     private fun installFabricProfileJson(
         minecraftVersion: String,
         versionsRootDir: File
-    ): String {
+    ): FabricProfileResult {
         val encodedMc = URLEncoder.encode(minecraftVersion, "UTF-8")
         val listRaw = fetcher.fetchText("$FABRIC_META_BASE_URL/$encodedMc")
         val arr = JSONArray(listRaw)
         if (arr.length() == 0) {
-            throw IllegalStateException("O Fabric Loader ainda não possui build publicado para Minecraft $minecraftVersion.")
+            throw IllegalStateException(
+                "O Fabric Loader ainda não possui build publicado para Minecraft $minecraftVersion."
+            )
         }
 
         // Prefere o primeiro loader marcado como stable=true, senão usa o mais recente
@@ -407,8 +501,11 @@ class OfficialContentDownloader(
         )
         val profileId = "fabric-loader-$finalLoader-$minecraftVersion"
         val profileDir = File(versionsRootDir, profileId).apply { mkdirs() }
-        File(profileDir, "$profileId.json").writeText(profileJsonRaw, Charsets.UTF_8)
-        return finalLoader
+        com.solarclient.launcher.core.io.AtomicFiles.writeText(
+            File(profileDir, "$profileId.json"),
+            profileJsonRaw
+        )
+        return FabricProfileResult(loaderVersion = finalLoader, profileJson = profileJsonRaw)
     }
 
     internal fun resolveSolarBoostPackForVersion(minecraftVersion: String): List<ResolvedModrinthDownload> {

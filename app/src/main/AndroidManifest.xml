@@ -1,21 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Necessário nas próximas etapas para baixar versões oficiais Mojang/Fabric/Modrinth e Multiplayer -->
+    <!-- Necessário para baixar versões oficiais Mojang/Fabric/Modrinth e para o Multiplayer -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Bluetooth: controle/gamepad (Android 12+ usa BLUETOOTH_CONNECT) -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:node="merge" />
 
-    <!-- Exigência de no mínimo OpenGL ES 3.0 (Adreno 610 suporta 3.2) -->
+    <!-- Exigência de no mínimo OpenGL ES 3.2 (MobileGlues / shaders do Sodium) -->
     <uses-feature
-        android:glEsVersion="0x00030000"
+        android:glEsVersion="0x00030002"
         android:required="true" />
 
+    <!-- Gamepad físico é opcional: o jogo funciona 100% no toque -->
+    <uses-feature
+        android:name="android.hardware.gamepad"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen.multitouch.jazzhand"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@drawable/ic_solar_logo"
         android:roundIcon="@drawable/ic_solar_logo"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@style/Theme.SolarClient">
 
         <activity
@@ -28,6 +48,31 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            SolarGameActivity: janela do jogo (SurfaceView + EGL/OpenGL ES 3.2).
+            Etapa 4A: superfície, escala de resolução, HUD e controles prontos.
+            Etapa 4B: recebe a JVM (libpojavexec.so) desenhando nessa superfície.
+        -->
+        <activity
+            android:name=".game.SolarGameActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|smallestScreenSize"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.SolarClient.Fullscreen" />
+
+        <!-- Exportação segura do diagnóstico (.txt) — zero acesso a arquivos internos -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/solar_file_paths" />
+        </provider>
 
     </application>
 

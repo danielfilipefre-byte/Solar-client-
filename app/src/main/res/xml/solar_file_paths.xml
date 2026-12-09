@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Caminhos expostos pelo FileProvider. Apenas a pasta de diagnósticos é
+    compartilhável — e ainda assim somente via Intent com permissão temporária.
+-->
+<paths>
+    <files-path
+        name="solar_diagnostics"
+        path="diagnostics/" />
+    <cache-path
+        name="solar_diagnostics_cache"
+        path="diagnostics/" />
+</paths>
