@@ -76,8 +76,8 @@ object HardwareDetector {
         val gpuInfo = queryGpuRendererOffscreen()
 
         val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val socModel = Build.SOC_MODEL.takeIf { !it.isNullOrBlank() && it != Build.UNKNOWN }
-            val socMan = Build.SOC_MANUFACTURER.takeIf { !it.isNullOrBlank() && it != Build.UNKNOWN }
+            val socModel = Build.SOC_MODEL.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
+            val socMan = Build.SOC_MANUFACTURER.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
             listOfNotNull(socMan, socModel).joinToString(" ").ifBlank { Build.HARDWARE }
         } else {
             readHardwareFromProcCpuInfo() ?: Build.HARDWARE

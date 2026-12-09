@@ -64,6 +64,8 @@ android {
 
     lint {
         abortOnError = true
+        disable += "GradleDependency"
+        disable += "AndroidGradlePluginVersion"
         checkReleaseBuilds = false
     }
 }

@@ -2,7 +2,6 @@ package com.solarclient.launcher
 
 import android.os.Build
 import android.os.Bundle
-import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -100,20 +99,5 @@ class MainActivity : ComponentActivity() {
         val params = window.attributes
         params.preferredDisplayModeId = targetMode.modeId
         window.attributes = params
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.decorView.rootSurfaceControl?.let {
-                // Em Android 11+ (incluindo Android 14/HyperOS do Redmi Note 14 4G),
-                // sinaliza preferência de frame rate suave na superfície de UI.
-                runCatching {
-                    val targetHz = if (preferHighHz) targetMode.refreshRate else 60f
-                    val surfaceField = window.decorView.handler
-                    if (surfaceField != null && targetHz >= 60f) {
-                        // Frame rate hint adicional será usado diretamente na SurfaceView do jogo na Etapa 4
-                        val _unused = Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-                    }
-                }
-            }
-        }
     }
 }
