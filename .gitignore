@@ -1,0 +1,27 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.iml
+*.ipr
+*.iws
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# APK / Keystore / Secrets (nunca commitar chaves ou senhas!)
+*.jks
+*.keystore
+*.apk
+*.aab
+*.ap_
+*.dex
+keystore.properties
+secrets.properties
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*~
+*.swp
