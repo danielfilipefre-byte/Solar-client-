@@ -11,7 +11,8 @@
 ## Documentação e Relatórios de Etapas
 
 * [`docs/RELATORIO_ETAPA_1.md`](docs/RELATORIO_ETAPA_1.md) — Pesquisa, Auditoria Legal, Arquitetura e Plano.
-* `docs/RELATORIO_ETAPA_2.md` — Fundação Android, CI/CD GitHub Actions, Solar UI 120 Hz, Detector de Hardware e Perfis de Memória.
+* [`docs/RELATORIO_ETAPA_2.md`](docs/RELATORIO_ETAPA_2.md) — Fundação Android, CI/CD GitHub Actions, Solar UI 120 Hz, Detector de Hardware e Perfis de Memória.
+* [`docs/RELATORIO_ETAPA_3.md`](docs/RELATORIO_ETAPA_3.md) — Login Oficial Microsoft (Device Code + Cofre AES-256), Modo Offline Legítimo, Instâncias Isoladas e Downloader Oficial SHA-1/SHA-512.
 
 ## Licença
 
