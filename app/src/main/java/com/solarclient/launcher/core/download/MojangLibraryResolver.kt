@@ -117,32 +117,8 @@ object MojangLibraryResolver {
             }
 
             // 2) Substituições obrigatórias para Android.
-            val replacement = buildReplacementFor(mavenName) ?: run {
-                val artifact = lib.optJSONObject("downloads")?.optJSONObject("artifact") ?: run {
-                    drop.add(
-                        DroppedLibrary(
-                            mavenName,
-                            "Sem artefato principal publicado (provavelmente nativo de desktop)."
-                        )
-                    )
-                    return@run null
-                }
-                val path = artifact.optString("path", "")
-                val url = artifact.optString("url", "")
-                val sha1 = artifact.optString("sha1", "")
-                if (path.isBlank() || url.isBlank() || sha1.length != 40) {
-                    drop.add(DroppedLibrary(mavenName, "Metadados de download incompletos no manifesto."))
-                    null
-                } else {
-                    ResolvedLibrary(
-                        mavenName = mavenName,
-                        relativePath = path,
-                        url = url,
-                        sha1 = sha1,
-                        sizeBytes = artifact.optLong("size", 0L)
-                    )
-                }
-            }
+            val replacement = buildReplacementFor(mavenName)
+                ?: resolveFromManifest(mavenName, lib, drop)
 
             if (replacement != null && seenPaths.add(replacement.relativePath)) {
                 keep.add(replacement)
@@ -162,6 +138,40 @@ object MojangLibraryResolver {
             keep = keep.sortedBy { it.relativePath },
             drop = drop,
             replacementsApplied = replacements.toList().sorted()
+        )
+    }
+
+    /** Lê o artefato principal do manifesto, ou registra o motivo de descarte. */
+    private fun resolveFromManifest(
+        mavenName: String,
+        lib: JSONObject,
+        drop: MutableList<DroppedLibrary>
+    ): ResolvedLibrary? {
+        val artifact = lib.optJSONObject("downloads")?.optJSONObject("artifact")
+        if (artifact == null) {
+            drop.add(
+                DroppedLibrary(
+                    mavenName,
+                    "Sem artefato principal publicado (provavelmente nativo de desktop)."
+                )
+            )
+            return null
+        }
+        val path = artifact.optString("path", "")
+        val url = artifact.optString("url", "")
+        val sha1 = artifact.optString("sha1", "")
+        if (path.isBlank() || url.isBlank() || sha1.length != 40) {
+            drop.add(
+                DroppedLibrary(mavenName, "Metadados de download incompletos no manifesto.")
+            )
+            return null
+        }
+        return ResolvedLibrary(
+            mavenName = mavenName,
+            relativePath = path,
+            url = url,
+            sha1 = sha1,
+            sizeBytes = artifact.optLong("size", 0L)
         )
     }
 

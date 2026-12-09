@@ -71,7 +71,6 @@ object JvmLaunchCommandBuilder {
             add("-XX:+UseCompressedOops")
             // JIT completo: num jogo de sessões longas, compilar tudo compensa.
             add("-Dfile.encoding=UTF-8")
-            add("-Djava.awt.headless=false")
             add("-Dorg.lwjgl.util.NoChecks=true")
             add("-Dorg.lwjgl.system.allocator=system")
             if (isHighRefresh) {
@@ -84,8 +83,8 @@ object JvmLaunchCommandBuilder {
     fun androidJvmFlags(): List<String> = listOf(
         // Evita o AWT tentar carregar X11 (não existe no Android).
         "-Djava.awt.headless=true",
-        // Resolve a fonte padrão no Android (usada por mods que logam em AWT).
-        "-Djava.home.root=.", 
+        // Impede o driver de procurar X11/GLX desktop.
+        "-Dorg.lwjgl.glfw.libname=liblwjgl3glfw.so",
         // Desativa o "Narrator" TTS (o MioLibPatcher também cobre isso).
         "-Dminecraft.client.forceUnicodeFont=false",
         // Impede o LWJGL de tentar baixar nativos de desktop.

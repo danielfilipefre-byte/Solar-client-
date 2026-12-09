@@ -201,18 +201,24 @@ class SolarGameSurfaceView(
             listener?.onSurfaceError("O aparelho não suporta uma configuração OpenGL ES 3.2 compatível.")
             return false
         }
-        eglConfig = configs[0]
+        val chosenConfig = configs[0]
+        if (chosenConfig == null) {
+            listener?.onSurfaceError("O aparelho não retornou nenhuma configuração OpenGL ES.")
+            return false
+        }
+        eglConfig = chosenConfig
 
         // Pede ES 3.2; se o driver só tiver 3.0, cai para 3.0 (informando o usuário).
-        eglContext = createContext(3) ?: createContext(2)
-        if (eglContext == EGL14.EGL_NO_CONTEXT) {
+        val createdContext = createContext(3) ?: createContext(2)
+        if (createdContext == null) {
             listener?.onSurfaceError("O aparelho não criou um contexto OpenGL ES (eglCreateContext).")
             return false
         }
+        eglContext = createdContext
 
         eglSurface = EGL14.eglCreateWindowSurface(
             eglDisplay,
-            eglConfig,
+            chosenConfig,
             holder.surface,
             intArrayOf(EGL14.EGL_NONE),
             0
@@ -241,8 +247,9 @@ class SolarGameSurfaceView(
             EGL14.EGL_CONTEXT_CLIENT_VERSION, clientVersion,
             EGL14.EGL_NONE
         )
-        val ctx = EGL14.eglCreateContext(eglDisplay, eglConfig, EGL14.EGL_NO_CONTEXT, attribs, 0)
-        return ctx.takeIf { it != EGL14.EGL_NO_CONTEXT }
+        val config = eglConfig ?: return null
+        val ctx = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT, attribs, 0)
+        return ctx.takeIf { it != null && it != EGL14.EGL_NO_CONTEXT }
     }
 
     /**
