@@ -291,6 +291,9 @@ class MainActivity : ComponentActivity() {
                             selectedInstanceId = remaining.first().id
                         )
                     },
+                    onToggleModule = { moduleId ->
+                        uiState = uiState.copy(moduleState = uiState.moduleState.toggled(moduleId))
+                    },
                     onDownloadAndVerifyInstance = { targetInstance ->
                         scope.launch {
                             val markingInstalling = instanceManager.updateInstanceInstallationState(

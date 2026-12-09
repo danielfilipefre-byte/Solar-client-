@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -125,7 +126,8 @@ fun SolarMainScreen(
     onCreateInstance: (name: String, mcVersion: String, loader: ModLoaderType, boostPack: Boolean) -> Unit,
     onSelectInstance: (String) -> Unit,
     onDeleteInstance: (String) -> Unit,
-    onDownloadAndVerifyInstance: (SolarInstance) -> Unit
+    onDownloadAndVerifyInstance: (SolarInstance) -> Unit,
+    onToggleModule: (String) -> Unit
 ) {
     var showStage4EngineNotice by remember { mutableStateOf(false) }
 
@@ -171,6 +173,11 @@ fun SolarMainScreen(
                     onSelectInstance = onSelectInstance,
                     onDeleteInstance = onDeleteInstance,
                     onDownloadAndVerifyInstance = onDownloadAndVerifyInstance
+                )
+
+                SolarTab.MODULES -> ModulesTabContent(
+                    moduleState = state.moduleState,
+                    onToggleModule = { moduleId -> uiState = uiState.copy(moduleState = uiState.moduleState.toggled(moduleId)) }
                 )
 
                 SolarTab.PROFILES -> ProfilesTabContent(
@@ -304,6 +311,7 @@ private fun SolarBottomNavigation(
         val items = listOf(
             SolarTab.HOME to Icons.Default.Home,
             SolarTab.INSTANCES to Icons.Default.FolderSpecial,
+            SolarTab.MODULES to Icons.Default.Tune,
             SolarTab.PROFILES to Icons.Default.Speed,
             SolarTab.ACCOUNTS to Icons.Default.AccountCircle,
             SolarTab.HARDWARE to Icons.Default.Memory

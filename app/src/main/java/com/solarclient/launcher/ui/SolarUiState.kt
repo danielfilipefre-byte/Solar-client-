@@ -17,6 +17,7 @@ import com.solarclient.launcher.core.security.ValidatedMinecraftAccount
 enum class SolarTab(val labelPt: String) {
     HOME("Início"),
     INSTANCES("Instâncias"),
+    MODULES("Módulos"),
     PROFILES("Perfis & FPS"),
     ACCOUNTS("Contas"),
     HARDWARE("Hardware")
@@ -44,7 +45,9 @@ data class SolarUiState(
     val showSnapshotsInCatalog: Boolean = false,
     val isFetchingCatalog: Boolean = false,
     val activeDownloadProgress: DownloadProgressSnapshot? = null,
-    val downloaderStatusMessagePt: String? = null
+    val downloaderStatusMessagePt: String? = null,
+    // Módulos estilo Lunar Client
+    val moduleState: com.solarclient.launcher.core.modules.ModuleToggleState = com.solarclient.launcher.core.modules.ModuleToggleState()
 ) {
     val hasValidatedMicrosoftLicense: Boolean
         get() = OfflineModePolicy.canUseLegitimateOfflineMode(validatedAccount)
